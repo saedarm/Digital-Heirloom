@@ -62,9 +62,9 @@ In `/admin`, click **Edit audio & cues** next to a story. Enter the admin token 
 - Starting one story pauses any other that's playing.
 - Once a story starts playing, its photo cues run automatically. Before that, family members can browse the photos themselves.
 
-## Before you put it online
+## Family password
 
-Phase 1 has **no family login**: anyone who has the URL can view the book. Keep it on your own computer or local network until the magic-link login (phase 3) is built. The admin forms are protected only by `ADMIN_TOKEN`.
+Set `FAMILY_PASSWORD` and the whole site, including the audio, photos and admin pages, asks for that password once per device, then stays signed in for a year. Changing the password signs everyone out. When it isn't set (handy locally), anyone with the address can view the book.
 
 ## Tests
 
@@ -74,19 +74,40 @@ cargo test --features server
 
 These check the time math that keeps cues in sync after cuts.
 
-## Build for deployment
+## Deploy to Fly.io
 
-```sh
-dx bundle --platform web --release
+The repo includes a `Dockerfile` (builds with the Dioxus CLI and adds ffmpeg) and a `fly.toml` (Chicago region, a 512 MB machine that sleeps when idle, and a volume mounted at `/data` for recordings, photos and the database).
+
+```powershell
+# 1. Install the Fly CLI and sign in
+iwr https://fly.io/install.ps1 -useb | iex
+fly auth login
+
+# 2. Create the app from fly.toml (pick a unique name when asked; don't deploy yet)
+fly launch --no-deploy --copy-config
+
+# 3. Create the storage volume (3 GB holds many hours of audio and photos)
+fly volumes create heirloom_data --size 3 --region ord
+
+# 4. Set the two passwords (not stored in the repo)
+fly secrets set ADMIN_TOKEN="long-admin-secret" FAMILY_PASSWORD="something the family can type"
+
+# 5. Build and deploy (the first build takes ~10 minutes)
+fly deploy
+
+# 6. Make sure there's exactly one machine (the volume can only attach to one)
+fly scale count 1
 ```
 
-That produces one server binary plus a `public/` folder. Run it with `ADMIN_TOKEN` set and `DATA_DIR` pointing at a persistent volume (on Fly.io, mount a volume at `/data` and set `DATA_DIR=/data`). The server needs `ffmpeg` and `ffprobe` installed (add `ffmpeg` to the Docker image).
+Then open `https://<your-app>.fly.dev`. To update the site later, push your changes and run `fly deploy` again; the data on the volume stays.
+
+Backups: Fly snapshots volumes daily and keeps them for a few days (`fly volumes snapshots list`). For your own copy, run `fly ssh sftp shell` and `get` the files in `/data`.
 
 ## What's next
 
 1. ~~Upload page, book view, cover, themes~~
 2. ~~Audio cuts, cleanup, joining recordings; zoom/circle/spotlight cues~~
 3. Edit a story's text and photos after uploading, and drag to reorder
-4. Magic-link family login (Resend or Postmark), then deploy to Fly.io
+4. ~~Family password and Fly.io deploy~~ (per-person magic-link login later, if wanted)
 5. Text that follows the audio using the saved .srt
 5. Reactions and "Ask Grammy about this", search, "listen straight through", export everything as a zip

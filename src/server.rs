@@ -4,10 +4,11 @@ use crate::audio;
 use crate::editor::{CueInput, StoryEdit};
 use crate::{Book, BookInfo, Cue, CueKind, Photo, Story};
 use axum::{
-    extract::{DefaultBodyLimit, Multipart, Path},
-    http::StatusCode,
-    response::{IntoResponse, Redirect, Response},
-    routing::post,
+    extract::{DefaultBodyLimit, Form as UrlForm, Multipart, Path, Request},
+    http::{header, HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
     Router,
 };
 use dioxus::prelude::Element;
@@ -118,9 +119,118 @@ pub fn router(app: fn() -> Element) -> anyhow::Result<Router> {
         .route("/upload/append/{id}", post(append_recording))
         .layer(DefaultBodyLimit::max(1024 * 1024 * 1024)); // 1 GB, for long recordings
 
+    if family_password().is_none() {
+        eprintln!("NOTE: FAMILY_PASSWORD is not set, so anyone with the address can view the book.");
+    }
+
     Ok(dioxus::server::router(app)
         .merge(uploads)
-        .nest_service("/media", ServeDir::new(media_dir())))
+        .nest_service("/media", ServeDir::new(media_dir()))
+        .route("/login", get(login_page).post(login_submit))
+        .layer(middleware::from_fn(family_gate)))
+}
+
+// ---------- Family password ----------
+//
+// One shared password for the whole family. Once entered, a cookie keeps the
+// device signed in for a year. Set FAMILY_PASSWORD to turn it on.
+
+const COOKIE: &str = "heirloom";
+
+fn family_password() -> Option<String> {
+    std::env::var("FAMILY_PASSWORD").ok().filter(|p| !p.is_empty())
+}
+
+/// What the cookie holds: a hash of the password, so the password itself
+/// never sits in the browser. Changing FAMILY_PASSWORD signs everyone out.
+fn session_value(password: &str) -> String {
+    // FNV-1a: fixed algorithm, so cookies survive server updates.
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in "digital-heirloom-session:".bytes().chain(password.bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+fn has_session(headers: &HeaderMap, password: &str) -> bool {
+    let want = format!("{COOKIE}={}", session_value(password));
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .any(|c| c.trim() == want)
+}
+
+async fn family_gate(req: Request, next: Next) -> Response {
+    let Some(pw) = family_password() else {
+        return next.run(req).await;
+    };
+    if req.uri().path() == "/login" || has_session(req.headers(), &pw) {
+        return next.run(req).await;
+    }
+    // Pages go to the login screen; anything else (audio, photos, data) is refused.
+    let wants_page = req
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|a| a.contains("text/html"));
+    if wants_page {
+        Redirect::to("/login").into_response()
+    } else {
+        StatusCode::UNAUTHORIZED.into_response()
+    }
+}
+
+fn login_html(error: bool) -> Html<String> {
+    let msg = if error { "<p class='err'>That's not the family password. Try again.</p>" } else { "" };
+    Html(format!(
+        "<!doctype html><html><head><meta charset='utf-8'>\
+         <meta name='viewport' content='width=device-width, initial-scale=1'>\
+         <title>Family stories</title><style>\
+         body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
+         background:#e7e1d6;font-family:'Iowan Old Style',Palatino,Georgia,serif;color:#2a2622}}\
+         form{{background:#fbf7ee;padding:36px 32px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.15);\
+         width:min(88vw,340px);text-align:center}}\
+         h1{{font-size:26px;margin:0 0 6px}}p{{margin:0 0 18px;color:#7a6f63}}\
+         input{{width:100%;box-sizing:border-box;font-size:20px;padding:12px;border:1px solid #ccc;border-radius:8px}}\
+         button{{margin-top:14px;width:100%;font-size:20px;padding:12px;border:0;border-radius:8px;\
+         background:#1f2e4a;color:#fff;cursor:pointer}}.err{{color:#b3261e}}</style></head><body>\
+         <form method='post' action='/login'><h1>Family stories</h1><p>Enter the family password</p>{msg}\
+         <input type='password' name='password' autofocus autocomplete='current-password'>\
+         <button type='submit'>Open the book</button></form></body></html>"
+    ))
+}
+
+async fn login_page() -> Html<String> {
+    login_html(false)
+}
+
+#[derive(serde::Deserialize)]
+struct LoginForm {
+    password: String,
+}
+
+async fn login_submit(headers: HeaderMap, UrlForm(form): UrlForm<LoginForm>) -> Response {
+    let Some(pw) = family_password() else {
+        return Redirect::to("/").into_response();
+    };
+    if form.password != pw {
+        // Slow down guessing.
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        return (StatusCode::UNAUTHORIZED, login_html(true)).into_response();
+    }
+    let https = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|p| p == "https");
+    let cookie = format!(
+        "{COOKIE}={}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax{}",
+        session_value(&pw),
+        if https { "; Secure" } else { "" }
+    );
+    ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
 }
 
 // ---------- Reading ----------

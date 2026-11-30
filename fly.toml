@@ -1,0 +1,27 @@
+# Fly.io settings. `fly launch` will offer to change the app name.
+app = "digital-heirloom"
+primary_region = "ord"   # Chicago, the closest region to Ohio
+
+[build]
+
+[env]
+  DATA_DIR = "/data"
+  IP = "0.0.0.0"
+  PORT = "8080"
+
+# Recordings, photos and the database live on this volume and survive deploys.
+[[mounts]]
+  source = "heirloom_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"   # sleeps when nobody's visiting, wakes on the next visit
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  memory = "512mb"   # room for ffmpeg when saving audio edits
+  cpu_kind = "shared"
+  cpus = 1
