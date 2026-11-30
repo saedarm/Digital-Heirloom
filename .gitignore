@@ -1,0 +1,12 @@
+# Build output
+/target
+/dist
+
+# Uploaded recordings, photos and the database: family data, never commit
+/data
+
+# Editor/OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

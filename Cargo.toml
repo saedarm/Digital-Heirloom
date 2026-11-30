@@ -1,0 +1,21 @@
+[package]
+name = "digital-heirloom"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+dioxus = { version = "0.7.10", features = ["fullstack", "router"] }
+serde = { version = "1", features = ["derive"] }
+
+# Server-only
+axum = { version = "0.8", features = ["multipart"], optional = true }
+tower-http = { version = "0.6", features = ["fs"], optional = true }
+rusqlite = { version = "0.37", features = ["bundled"], optional = true }
+anyhow = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+imagesize = { version = "0.13", optional = true }
+
+[features]
+default = []
+web = ["dioxus/web"]
+server = ["dioxus/server", "dep:axum", "dep:tower-http", "dep:rusqlite", "dep:anyhow", "dep:serde_json", "dep:imagesize"]
